@@ -121,6 +121,7 @@ const ActiveSessionScreen = ({ navigation }) => {
             params: { openSearch: true },
           })
         }
+        showSearch={false}
         onProfilePress={() => navigation.navigate('Profile')}
       />
 

@@ -1,5 +1,5 @@
 import React from 'react';
-import { View, Text, ActivityIndicator, StyleSheet } from 'react-native';
+import { View, ActivityIndicator, StyleSheet } from 'react-native';
 import { createStackNavigator } from '@react-navigation/stack';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { Ionicons } from '@expo/vector-icons';
@@ -11,21 +11,13 @@ import LabsGridScreen from '../screens/LabsGridScreen';
 import AssignScreen from '../screens/AssignScreen';
 import ActiveSessionScreen from '../screens/ActiveSessionScreen';
 import ProfileScreen from '../screens/ProfileScreen';
+import AdminScreen from '../screens/AdminScreen';
 
 const RootStack = createStackNavigator();
 const AuthStackNav = createStackNavigator();
 const AppStackNav = createStackNavigator();
 const LabsStackNav = createStackNavigator();
 const Tab = createBottomTabNavigator();
-
-// Placeholder temporal para la pestaña C4 (Hito 3: Jue 26 - Lun 30 Nov)
-const AdminPlaceholderScreen = () => (
-  <View style={styles.center}>
-    <Ionicons name="options-outline" size={44} color="#E10600" />
-    <Text style={styles.placeholderTitle}>Panel Administración TI (C4)</Text>
-    <Text style={styles.placeholderSub}>Disponible solo para rol ADMIN.</Text>
-  </View>
-);
 
 const AuthStack = () => (
   <AuthStackNav.Navigator screenOptions={{ headerShown: false }}>
@@ -78,7 +70,7 @@ const MainTabs = () => {
       <Tab.Screen name="Laboratorios" component={LabsStack} />
       <Tab.Screen name="Mi sesión" component={ActiveSessionScreen} />
       {isAdmin ? (
-        <Tab.Screen name="Administración" component={AdminPlaceholderScreen} />
+        <Tab.Screen name="Administración" component={AdminScreen} />
       ) : null}
     </Tab.Navigator>
   );
@@ -133,17 +125,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     backgroundColor: '#F4F6F8',
     padding: 24,
-  },
-  placeholderTitle: {
-    fontSize: 18,
-    fontWeight: '800',
-    color: '#1E293B',
-    marginTop: 10,
-  },
-  placeholderSub: {
-    fontSize: 13,
-    color: '#64748B',
-    marginTop: 4,
   },
 });
 

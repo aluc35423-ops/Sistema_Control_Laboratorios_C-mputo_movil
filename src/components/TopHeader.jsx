@@ -3,17 +3,17 @@ import { View, Text, TouchableOpacity, StyleSheet } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 
-const TopHeader = ({ simple = false, onSearchPress, onProfilePress }) => {
+const TopHeader = ({ simple = false, showSearch = true, onSearchPress, onProfilePress }) => {
   return (
     <SafeAreaView edges={['top']} style={styles.safeArea}>
       <View style={[styles.header, simple && styles.headerCentered]}>
-        {/* Reemplaza este View por <Image source={require('../../assets/utr-logo.png')} style={styles.logoImg} /> cuando agregues el PNG */}
         <View style={styles.logoCircle}>
           <Text style={styles.logoText}>UTR</Text>
         </View>
 
         {!simple ? (
           <>
+          {showSearch ? (
             <TouchableOpacity
               onPress={onSearchPress}
               disabled={!onSearchPress}
@@ -21,6 +21,7 @@ const TopHeader = ({ simple = false, onSearchPress, onProfilePress }) => {
             >
               <Ionicons name="search-outline" size={24} color="#1E293B" />
             </TouchableOpacity>
+          ) : null}
 
             <TouchableOpacity
               onPress={onProfilePress}
