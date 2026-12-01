@@ -26,6 +26,10 @@ const MATERIAS_SUGERIDAS = [
   'Otra materia...',
 ];
 
+const QUICK_HOURS = [0.5, 1, 2, 4];
+const MIN_HOURS = 0.5;
+const MAX_HOURS = 12;
+
 const formatHour = (date) => {
   const h = String(date.getHours()).padStart(2, '0');
   const m = String(date.getMinutes()).padStart(2, '0');
@@ -57,6 +61,7 @@ const AssignScreen = ({ route, navigation }) => {
   const [customMateria, setCustomMateria] = useState('');
   const [modalVisible, setModalVisible] = useState(false);
   const [horasUso, setHorasUso] = useState(2);
+  const [horasInput, setHorasInput] = useState('2');
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   if (!computer) {
@@ -76,6 +81,29 @@ const AssignScreen = ({ route, navigation }) => {
     );
   }
 
+  const setValidHours = (value) => {
+    const clamped = Math.min(MAX_HOURS, Math.max(MIN_HOURS, Math.round(value * 2) / 2));
+    setHorasUso(clamped);
+    setHorasInput(String(clamped));
+  };
+
+  const handleStepHours = (delta) => {
+    const current = Number(String(horasInput).replace(',', '.'));
+    const base = Number.isFinite(current) ? current : horasUso;
+    setValidHours(base + delta);
+  };
+
+  const handleHoursTextChange = (text) => {
+    const normalized = text.replace(',', '.').replace(/[^0-9.]/g, '');
+    const parts = normalized.split('.');
+    const cleaned = parts.length > 2 ? `${parts[0]}.${parts.slice(1).join('')}` : normalized;
+    setHorasInput(cleaned);
+    const parsed = parseFloat(cleaned);
+    if (Number.isFinite(parsed) && parsed > 0) {
+      setHorasUso(parsed);
+    }
+  };
+
   const inventario =
     computer.numeroInventario || computer.numerolnventario || `CMP-${computer.id}`;
   const perifericos = Array.isArray(computer.perifericosIncluidos)
@@ -83,7 +111,9 @@ const AssignScreen = ({ route, navigation }) => {
     : 'Monitor, teclado y mouse';
 
   const now = new Date();
-  const estimatedEnd = new Date(now.getTime() + horasUso * 60 * 60 * 1000);
+  const safeHours =
+    Number.isFinite(Number(horasUso)) && Number(horasUso) > 0 ? Number(horasUso) : MIN_HOURS;
+  const estimatedEnd = new Date(now.getTime() + safeHours * 60 * 60 * 1000);
 
   const handleSubmit = async () => {
     const materiaFinal =
@@ -91,6 +121,15 @@ const AssignScreen = ({ route, navigation }) => {
 
     if (!materiaFinal) {
       Alert.alert('Campo obligatorio', 'Selecciona o escribe la materia.');
+      return;
+    }
+
+    const parsedHours = Number(String(horasInput).replace(',', '.'));
+    if (!Number.isFinite(parsedHours) || parsedHours < MIN_HOURS || parsedHours > MAX_HOURS) {
+      Alert.alert(
+        'Duración inválida',
+        `El tiempo de uso debe estar entre ${MIN_HOURS} y ${MAX_HOURS} horas.`
+      );
       return;
     }
 
@@ -105,7 +144,7 @@ const AssignScreen = ({ route, navigation }) => {
     const payload = {
       computerId,
       materia: materiaFinal,
-      horasUso: Number(horasUso),
+      horasUso: parsedHours,
     };
 
     if (userId != null) {
@@ -114,7 +153,6 @@ const AssignScreen = ({ route, navigation }) => {
 
     setIsSubmitting(true);
     try {
-      console.log('[AssignScreen] Enviando payload:', payload);
       await apiFetch('/api/labs/assignments', {
         method: 'POST',
         body: JSON.stringify(payload),
@@ -134,7 +172,6 @@ const AssignScreen = ({ route, navigation }) => {
         ]
       );
     } catch (error) {
-      console.error('[AssignScreen] Error al asignar:', error);
       Alert.alert('No se pudo asignar', error.message || 'Ocurrió un error inesperado.');
     } finally {
       setIsSubmitting(false);
@@ -218,23 +255,61 @@ const AssignScreen = ({ route, navigation }) => {
               />
             ) : null}
 
-            <Text style={styles.fieldLabel}>Horas de uso *</Text>
+            <Text style={styles.fieldLabel}>Horas de uso (0.5 a 12 horas) *</Text>
             <View style={styles.hoursRow}>
-              {[1, 2, 3].map((h) => {
-                const active = horasUso === h;
+              {QUICK_HOURS.map((h) => {
+                const active = Number(horasUso) === h;
                 return (
                   <TouchableOpacity
                     key={h}
                     style={[styles.hourButton, active && styles.hourButtonActive]}
-                    onPress={() => setHorasUso(h)}
+                    onPress={() => setValidHours(h)}
                   >
                     <Text style={[styles.hourText, active && styles.hourTextActive]}>
-                      {h} {h === 1 ? 'hora' : 'horas'}
+                      {h} h
                     </Text>
                   </TouchableOpacity>
                 );
               })}
             </View>
+
+            <View style={styles.stepperRow}>
+              <TouchableOpacity
+                style={[styles.stepperBtn, horasUso <= MIN_HOURS && styles.stepperBtnDisabled]}
+                onPress={() => handleStepHours(-0.5)}
+                disabled={horasUso <= MIN_HOURS}
+              >
+                <Text style={styles.stepperBtnText}>−</Text>
+              </TouchableOpacity>
+
+              <View style={styles.stepperInputWrap}>
+                <TextInput
+                  style={styles.stepperInput}
+                  value={horasInput}
+                  onChangeText={handleHoursTextChange}
+                  onBlur={() => {
+                    const parsed = parseFloat(String(horasInput).replace(',', '.'));
+                    setValidHours(Number.isFinite(parsed) ? parsed : 1);
+                  }}
+                  keyboardType="decimal-pad"
+                  placeholder="1.0"
+                  placeholderTextColor="#94A3B8"
+                />
+                <Text style={styles.stepperUnit}>horas</Text>
+              </View>
+
+              <TouchableOpacity
+                style={[styles.stepperBtn, horasUso >= MAX_HOURS && styles.stepperBtnDisabled]}
+                onPress={() => handleStepHours(0.5)}
+                disabled={horasUso >= MAX_HOURS}
+              >
+                <Text style={styles.stepperBtnText}>+</Text>
+              </TouchableOpacity>
+            </View>
+
+            <Text style={styles.hoursHint}>
+              Puedes asignar desde 0.5 horas (30 min) hasta un máximo de 12 horas.
+            </Text>
 
             <View style={styles.timeBox}>
               <Text style={styles.dateCaption}>{formatDateShort(now)}</Text>
@@ -395,13 +470,13 @@ const styles = StyleSheet.create({
     marginBottom: 14,
     color: '#0F172A',
   },
-  hoursRow: { flexDirection: 'row', gap: 10, marginBottom: 16 },
+  hoursRow: { flexDirection: 'row', gap: 8, marginBottom: 10 },
   hourButton: {
     flex: 1,
     borderWidth: 1,
     borderColor: '#E2E8F0',
     borderRadius: 10,
-    paddingVertical: 12,
+    paddingVertical: 10,
     alignItems: 'center',
     backgroundColor: '#FFFFFF',
   },
@@ -411,6 +486,47 @@ const styles = StyleSheet.create({
   },
   hourText: { fontSize: 13, fontWeight: '600', color: '#475569' },
   hourTextActive: { color: '#0F766E', fontWeight: '800' },
+  stepperRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    marginBottom: 8,
+  },
+  stepperBtn: {
+    width: 44,
+    height: 44,
+    borderRadius: 10,
+    backgroundColor: '#FDE8E8',
+    borderWidth: 1,
+    borderColor: '#FAD2D2',
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  stepperBtnDisabled: { opacity: 0.45 },
+  stepperBtnText: { fontSize: 22, fontWeight: '800', color: '#E10600', lineHeight: 24 },
+  stepperInputWrap: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    height: 44,
+    gap: 6,
+  },
+  stepperInput: {
+    fontSize: 16,
+    fontWeight: '800',
+    color: '#0F172A',
+    textAlign: 'center',
+    minWidth: 50,
+    padding: 0,
+  },
+  stepperUnit: { fontSize: 13, fontWeight: '600', color: '#64748B' },
+  hoursHint: { fontSize: 11, color: '#64748B', marginBottom: 14 },
   timeBox: {
     backgroundColor: '#F1F5F9',
     borderRadius: 12,

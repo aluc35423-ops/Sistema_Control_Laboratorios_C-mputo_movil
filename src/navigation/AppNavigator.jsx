@@ -26,12 +26,19 @@ const AuthStack = () => (
   </AuthStackNav.Navigator>
 );
 
-const LabsStack = () => (
-  <LabsStackNav.Navigator screenOptions={{ headerShown: false }}>
-    <LabsStackNav.Screen name="LabsGrid" component={LabsGridScreen} />
-    <LabsStackNav.Screen name="Assign" component={AssignScreen} />
-  </LabsStackNav.Navigator>
-);
+const LabsStack = () => {
+  const { user } = useAuth();
+  const isAdmin = user?.rol === 'ADMIN';
+
+  return (
+    <LabsStackNav.Navigator screenOptions={{ headerShown: false }}>
+      <LabsStackNav.Screen name="LabsGrid" component={LabsGridScreen} />
+      {!isAdmin ? (
+        <LabsStackNav.Screen name="Assign" component={AssignScreen} />
+      ) : null}
+    </LabsStackNav.Navigator>
+  );
+};
 
 const MainTabs = () => {
   const { user } = useAuth();
@@ -39,6 +46,7 @@ const MainTabs = () => {
 
   return (
     <Tab.Navigator
+      initialRouteName={isAdmin ? 'Administración' : 'Laboratorios'}
       screenOptions={({ route }) => ({
         headerShown: false,
         tabBarActiveTintColor: '#E10600',
@@ -67,10 +75,14 @@ const MainTabs = () => {
         },
       })}
     >
-      <Tab.Screen name="Laboratorios" component={LabsStack} />
-      <Tab.Screen name="Mi sesión" component={ActiveSessionScreen} />
       {isAdmin ? (
         <Tab.Screen name="Administración" component={AdminScreen} />
+      ) : null}
+
+      <Tab.Screen name="Laboratorios" component={LabsStack} />
+
+      {!isAdmin ? (
+        <Tab.Screen name="Mi sesión" component={ActiveSessionScreen} />
       ) : null}
     </Tab.Navigator>
   );

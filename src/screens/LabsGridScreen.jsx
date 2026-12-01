@@ -13,6 +13,7 @@ import {
 import { useFocusEffect } from '@react-navigation/native';
 import { Ionicons } from '@expo/vector-icons';
 import TopHeader from '../components/TopHeader';
+import { useAuth } from '../context/AuthContext';
 import { apiFetch } from '../services/api';
 
 const STATUS_THEMES = {
@@ -45,6 +46,9 @@ const STATUS_THEMES = {
 const padTwo = (num) => String(num).padStart(2, '0');
 
 const LabsGridScreen = ({ navigation, route }) => {
+  const { user } = useAuth();
+  const isAdmin = user?.rol === 'ADMIN';
+
   const [computers, setComputers] = useState([]);
   const [labs, setLabs] = useState(['Todos']);
   const [selectedLab, setSelectedLab] = useState('Todos');
@@ -98,6 +102,14 @@ const LabsGridScreen = ({ navigation, route }) => {
   };
 
   const handleSelect = (computer) => {
+    if (isAdmin) {
+      Alert.alert(
+        'Modo solo consulta',
+        'Las cuentas ADMIN no pueden asignarse computadoras. Gestiona los equipos desde la pestaña Administración.'
+      );
+      return;
+    }
+
     if (computer.estatus !== 'DISPONIBLE') {
       Alert.alert(
         'Estación no disponible',
@@ -137,6 +149,15 @@ const LabsGridScreen = ({ navigation, route }) => {
 
   const renderHeader = () => (
     <View>
+      {isAdmin ? (
+        <View style={styles.adminNotice}>
+          <Ionicons name="shield-checkmark-outline" size={16} color="#0F766E" />
+          <Text style={styles.adminNoticeText}>
+            Vista de solo consulta. Las cuentas ADMIN no pueden asignarse equipos.
+          </Text>
+        </View>
+      ) : null}
+
       <ScrollView
         horizontal
         showsHorizontalScrollIndicator={false}
@@ -194,7 +215,7 @@ const LabsGridScreen = ({ navigation, route }) => {
           { backgroundColor: theme.cardBg, borderColor: theme.cardBorder },
         ]}
         onPress={() => handleSelect(item)}
-        activeOpacity={0.85}
+        activeOpacity={isAdmin ? 1 : 0.85}
       >
         <View style={styles.cardTop}>
           <Ionicons name="desktop-outline" size={20} color={theme.iconColor} />
@@ -283,6 +304,25 @@ const LabsGridScreen = ({ navigation, route }) => {
 
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: '#F4F6F8' },
+  adminNotice: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: '#ECFDF5',
+    borderWidth: 1,
+    borderColor: '#A7F3D0',
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+    marginTop: 12,
+  },
+  adminNoticeText: {
+    flex: 1,
+    fontSize: 12,
+    fontWeight: '600',
+    color: '#0F766E',
+    lineHeight: 16,
+  },
   searchContainer: {
     flexDirection: 'row',
     alignItems: 'center',

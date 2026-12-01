@@ -15,24 +15,42 @@ import {
 import { useFocusEffect } from '@react-navigation/native';
 import { Ionicons } from '@expo/vector-icons';
 import TopHeader from '../components/TopHeader';
+import { useAuth } from '../context/AuthContext';
 import { apiFetch } from '../services/api';
 
 const ADMIN_ENDPOINTS = {
   computers: '/api/labs/computers',
   updateComputer: (id) => `/api/labs/computers/${id}`,
   peripherals: '/api/labs/equipment',
+  updatePeripheral: (id) => `/api/labs/equipment/${id}`,
   assignments: '/api/labs/assignments',
   forceRelease: (id) => `/api/labs/assignments/${id}/release`,
   users: '/api/users',
   updateUserRole: (id) => `/api/users/${id}/role`,
+  updateUserStatus: (id) => `/api/users/${id}/status`,
 };
 
 const LAB_OPTIONS = ['Lab-A', 'Lab-B', 'Redes'];
 const OS_OPTIONS = ['Windows 11', 'Windows 10', 'Ubuntu 22.04', 'macOS'];
 const PERIPHERAL_TYPES = ['Proyector', 'Impresora', 'Switch', 'Router', 'Regulador', 'Webcam'];
 const INCLUDED_PERIPHERALS = ['Monitor', 'Teclado', 'Mouse'];
+const STATUS_ORDER = { MANTENIMIENTO: 0, DISPONIBLE: 1, OCUPADA: 2 };
 
 const padTwo = (num) => String(num).padStart(2, '0');
+
+const normalizePeripherals = (val) => {
+  if (Array.isArray(val)) return val;
+  if (typeof val === 'string' && val.trim()) {
+    return val
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
+  }
+  return [];
+};
+
+const withCurrentOption = (options, current) =>
+  current && !options.includes(current) ? [current, ...options] : options;
 
 const formatHorario = (assignment) => {
   if (!assignment?.inicio) return 'Sin horario';
@@ -44,10 +62,11 @@ const formatHorario = (assignment) => {
   return `${fmt(start)} – ${fmt(end)}`;
 };
 
-const STATUS_ORDER = { MANTENIMIENTO: 0, DISPONIBLE: 1, OCUPADA: 2 };
-
 const AdminScreen = ({ navigation }) => {
-  const [activeTab, setActiveTab] = useState('equipos'); // 'equipos' | 'monitor' | 'usuarios'
+  const { user: currentUser } = useAuth();
+
+  // 4 pestañas separadas: 'pcs' | 'perifericos' | 'monitor' | 'usuarios'
+  const [activeTab, setActiveTab] = useState('pcs');
   const [loading, setLoading] = useState(true);
 
   // Datos cargados desde la API
@@ -57,7 +76,7 @@ const AdminScreen = ({ navigation }) => {
   const [users, setUsers] = useState([]);
   const [usersError, setUsersError] = useState('');
 
-  // 01 / Formulario Registrar Computadora + Control de mantenimiento
+  // 01 / Formulario Registrar Computadora + Control de mantenimiento + Edición
   const [pcForm, setPcForm] = useState({
     numeroInventario: '',
     laboratorio: 'Lab-A',
@@ -67,10 +86,20 @@ const AdminScreen = ({ navigation }) => {
   });
   const [savingPc, setSavingPc] = useState(false);
   const [pcQuery, setPcQuery] = useState('');
-  const [pcStatusFilter, setPcStatusFilter] = useState('TODAS'); // 'TODAS' | 'MANTENIMIENTO' | 'DISPONIBLE'
+  const [pcStatusFilter, setPcStatusFilter] = useState('TODAS');
   const [togglingPcId, setTogglingPcId] = useState(null);
 
-  // 02 / Formulario Registrar Periférico + Buscador
+  const [editPcTarget, setEditPcTarget] = useState(null);
+  const [editPcForm, setEditPcForm] = useState({
+    numeroInventario: '',
+    laboratorio: 'Lab-A',
+    especificaciones: '',
+    sistemaOperativo: 'Windows 11',
+    perifericosIncluidos: [],
+  });
+  const [savingEditPc, setSavingEditPc] = useState(false);
+
+  // 02 / Formulario Registrar Periférico + Buscador + Edición
   const [periphForm, setPeriphForm] = useState({
     tipo: 'Proyector',
     numeroSerie: '',
@@ -80,21 +109,45 @@ const AdminScreen = ({ navigation }) => {
   const [savingPeriph, setSavingPeriph] = useState(false);
   const [periphQuery, setPeriphQuery] = useState('');
 
+  const [editPeriphTarget, setEditPeriphTarget] = useState(null);
+  const [editPeriphForm, setEditPeriphForm] = useState({
+    tipo: 'Proyector',
+    numeroSerie: '',
+    laboratorio: 'Lab-A',
+    marcaModelo: '',
+  });
+  const [savingEditPeriph, setSavingEditPeriph] = useState(false);
+
   // 03 / Monitor de asignaciones + Modal de liberación forzada
   const [assignQuery, setAssignQuery] = useState('');
-  const [assignStatusFilter, setAssignStatusFilter] = useState('ASIGNADA'); // 'ASIGNADA' | 'TODAS'
+  const [assignStatusFilter, setAssignStatusFilter] = useState('ASIGNADA');
   const [releaseTarget, setReleaseTarget] = useState(null);
   const [releaseMotivo, setReleaseMotivo] = useState('');
   const [releasingId, setReleasingId] = useState(null);
 
-  // 04 / Usuarios del laboratorio y cambios de rol pendientes
+  // 04 / Usuarios del laboratorio, roles y alta/baja de cuentas
   const [userQuery, setUserQuery] = useState('');
-  const [userStatusFilter, setUserStatusFilter] = useState('Todos'); // 'Todos' | 'Activo' | 'Inactivo'
+  const [userStatusFilter, setUserStatusFilter] = useState('Todos');
   const [pendingRoles, setPendingRoles] = useState({});
   const [savingRoles, setSavingRoles] = useState(false);
+  const [togglingUserId, setTogglingUserId] = useState(null);
 
-  // Modal selector reutilizable (Laboratorios, SO, Tipo de periférico)
+  // Modal selector reutilizable para formularios de registro
   const [pickerConfig, setPickerConfig] = useState(null);
+
+  const isCurrentUser = (u) => {
+    const uid = String(u?.id || u?._id || '');
+    const myId = String(currentUser?.id || currentUser?._id || '');
+    if (uid && myId && uid === myId) return true;
+    if (
+      u?.email &&
+      currentUser?.email &&
+      u.email.toLowerCase() === currentUser.email.toLowerCase()
+    ) {
+      return true;
+    }
+    return false;
+  };
 
   const loadAdminData = useCallback(async () => {
     setLoading(true);
@@ -145,9 +198,22 @@ const AdminScreen = ({ navigation }) => {
   const ocupadas = computers.filter((c) => c.estatus === 'OCUPADA').length;
   const mantto = computers.filter((c) => c.estatus === 'MANTENIMIENTO').length;
 
-  // Toggle checkboxes de periféricos incluidos
+  // Toggle checkboxes de periféricos incluidos (alta)
   const toggleIncludedPeripheral = (item) => {
     setPcForm((prev) => {
+      const exists = prev.perifericosIncluidos.includes(item);
+      return {
+        ...prev,
+        perifericosIncluidos: exists
+          ? prev.perifericosIncluidos.filter((p) => p !== item)
+          : [...prev.perifericosIncluidos, item],
+      };
+    });
+  };
+
+  // Toggle checkboxes de periféricos incluidos (edición)
+  const toggleEditIncludedPeripheral = (item) => {
+    setEditPcForm((prev) => {
       const exists = prev.perifericosIncluidos.includes(item);
       return {
         ...prev,
@@ -197,7 +263,57 @@ const AdminScreen = ({ navigation }) => {
     }
   };
 
-  // Cambiar estatus de PC entre MANTENIMIENTO y DISPONIBLE (PATCH /api/labs/computers/{id})
+  // Abrir modal de edición de computadora
+  const openEditComputer = (pc) => {
+    setEditPcTarget(pc);
+    setEditPcForm({
+      numeroInventario: pc.numeroInventario || '',
+      laboratorio: pc.laboratorio || 'Lab-A',
+      especificaciones: pc.especificaciones || '',
+      sistemaOperativo: pc.sistemaOperativo || 'Windows 11',
+      perifericosIncluidos: normalizePeripherals(pc.perifericosIncluidos),
+    });
+  };
+
+  // Guardar edición de computadora (PATCH /api/labs/computers/{id})
+  const handleSaveEditComputer = async () => {
+    if (!editPcTarget) return;
+    if (!editPcForm.numeroInventario.trim() || !editPcForm.especificaciones.trim()) {
+      Alert.alert(
+        'Campos obligatorios',
+        'Ingresa el número de inventario y las especificaciones técnicas.'
+      );
+      return;
+    }
+
+    const pcId = editPcTarget.id || editPcTarget._id;
+    setSavingEditPc(true);
+    try {
+      await apiFetch(ADMIN_ENDPOINTS.updateComputer(pcId), {
+        method: 'PATCH',
+        body: JSON.stringify({
+          numeroInventario: editPcForm.numeroInventario.trim(),
+          laboratorio: editPcForm.laboratorio,
+          especificaciones: editPcForm.especificaciones.trim(),
+          sistemaOperativo: editPcForm.sistemaOperativo,
+          perifericosIncluidos: editPcForm.perifericosIncluidos,
+        }),
+      });
+
+      Alert.alert(
+        'Computadora actualizada',
+        `Los cambios de ${editPcForm.numeroInventario.trim()} fueron guardados.`
+      );
+      setEditPcTarget(null);
+      loadAdminData();
+    } catch (error) {
+      Alert.alert('Error al editar computadora', error.message);
+    } finally {
+      setSavingEditPc(false);
+    }
+  };
+
+  // Cambiar estatus de PC entre MANTENIMIENTO y DISPONIBLE
   const handleToggleComputerStatus = (computer) => {
     const pcId = computer.id || computer._id;
     const isInMaintenance = computer.estatus === 'MANTENIMIENTO';
@@ -264,6 +380,48 @@ const AdminScreen = ({ navigation }) => {
       Alert.alert('Error al registrar periférico', error.message);
     } finally {
       setSavingPeriph(false);
+    }
+  };
+
+  // Abrir modal de edición de periférico
+  const openEditPeripheral = (item) => {
+    setEditPeriphTarget(item);
+    setEditPeriphForm({
+      tipo: item.tipo || item.nombre || 'Proyector',
+      numeroSerie: item.numeroSerie || item.serie || '',
+      laboratorio: item.laboratorio || 'Lab-A',
+      marcaModelo: item.marcaModelo || item.modelo || '',
+    });
+  };
+
+  // Guardar edición de periférico (PATCH /api/labs/equipment/{id})
+  const handleSaveEditPeripheral = async () => {
+    if (!editPeriphTarget) return;
+    if (!editPeriphForm.numeroSerie.trim() || !editPeriphForm.marcaModelo.trim()) {
+      Alert.alert('Campos obligatorios', 'Ingresa el número de serie y la marca/modelo.');
+      return;
+    }
+
+    const eqId = editPeriphTarget.id || editPeriphTarget._id;
+    setSavingEditPeriph(true);
+    try {
+      await apiFetch(ADMIN_ENDPOINTS.updatePeripheral(eqId), {
+        method: 'PATCH',
+        body: JSON.stringify({
+          tipo: editPeriphForm.tipo,
+          numeroSerie: editPeriphForm.numeroSerie.trim(),
+          laboratorio: editPeriphForm.laboratorio,
+          marcaModelo: editPeriphForm.marcaModelo.trim(),
+        }),
+      });
+
+      Alert.alert('Periférico actualizado', `${editPeriphForm.tipo} actualizado correctamente.`);
+      setEditPeriphTarget(null);
+      loadAdminData();
+    } catch (error) {
+      Alert.alert('Error al editar periférico', error.message);
+    } finally {
+      setSavingEditPeriph(false);
     }
   };
 
@@ -341,7 +499,46 @@ const AdminScreen = ({ navigation }) => {
     }
   };
 
-  // Filtro y orden en memoria para Computadoras (MANTENIMIENTO siempre arriba)
+  // 04 / Activar o dar de baja usuario (PATCH /api/users/{id}/status)
+  const handleToggleUserStatus = (u) => {
+    const uid = String(u.id || u._id);
+    const isActive = u.activo !== false && u.estatus !== 'Inactivo';
+    const nextActive = !isActive;
+
+    Alert.alert(
+      isActive ? 'Dar de baja cuenta' : 'Reactivar cuenta',
+      isActive
+        ? `¿Deseas desactivar la cuenta de ${u.nombre || u.email}? Ya no podrá iniciar sesión.`
+        : `¿Deseas reactivar la cuenta de ${u.nombre || u.email}?`,
+      [
+        { text: 'Cancelar', style: 'cancel' },
+        {
+          text: isActive ? 'Dar de baja' : 'Reactivar',
+          style: isActive ? 'destructive' : 'default',
+          onPress: async () => {
+            setTogglingUserId(uid);
+            try {
+              await apiFetch(ADMIN_ENDPOINTS.updateUserStatus(uid), {
+                method: 'PATCH',
+                body: JSON.stringify({ activo: nextActive }),
+              });
+              Alert.alert(
+                'Cuenta actualizada',
+                `${u.nombre || u.email} fue ${nextActive ? 'reactivada' : 'dada de baja'}.`
+              );
+              loadAdminData();
+            } catch (error) {
+              Alert.alert('Error al cambiar estatus', error.message);
+            } finally {
+              setTogglingUserId(null);
+            }
+          },
+        },
+      ]
+    );
+  };
+
+  // Filtros en memoria
   const filteredComputers = [...computers]
     .filter((pc) => {
       const matchesStatus =
@@ -364,7 +561,6 @@ const AdminScreen = ({ navigation }) => {
     })
     .sort((a, b) => (STATUS_ORDER[a.estatus] ?? 9) - (STATUS_ORDER[b.estatus] ?? 9));
 
-  // Filtro en memoria para Periféricos (02)
   const filteredPeripherals = peripherals.filter((item) => {
     const q = periphQuery.trim().toLowerCase();
     if (!q) return true;
@@ -386,7 +582,6 @@ const AdminScreen = ({ navigation }) => {
     return text.includes(q);
   });
 
-  // Filtros en memoria para Monitor (03)
   const filteredAssignments = assignments.filter((item) => {
     const matchesStatus =
       assignStatusFilter === 'TODAS' || item.estatus === assignStatusFilter;
@@ -408,7 +603,6 @@ const AdminScreen = ({ navigation }) => {
     return matchesStatus && text.includes(q);
   });
 
-  // Filtros en memoria para Usuarios (04)
   const filteredUsers = users.filter((u) => {
     const isActive = u.activo !== false && u.estatus !== 'Inactivo';
     const matchesStatus =
@@ -481,10 +675,11 @@ const AdminScreen = ({ navigation }) => {
             </View>
           </View>
 
-          {/* Pestañas internas */}
+          {/* 4 Pestañas internas */}
           <View style={styles.segmentRow}>
             {[
-              { key: 'equipos', label: 'Equipos' },
+              { key: 'pcs', label: 'PCs' },
+              { key: 'perifericos', label: 'Periféricos' },
               { key: 'monitor', label: `Monitor (${ocupadas})` },
               { key: 'usuarios', label: 'Usuarios' },
             ].map((tab) => {
@@ -495,7 +690,10 @@ const AdminScreen = ({ navigation }) => {
                   style={[styles.segmentBtn, active && styles.segmentBtnActive]}
                   onPress={() => setActiveTab(tab.key)}
                 >
-                  <Text style={[styles.segmentText, active && styles.segmentTextActive]}>
+                  <Text
+                    style={[styles.segmentText, active && styles.segmentTextActive]}
+                    numberOfLines={1}
+                  >
                     {tab.label}
                   </Text>
                 </TouchableOpacity>
@@ -510,8 +708,8 @@ const AdminScreen = ({ navigation }) => {
             </View>
           ) : null}
 
-          {/* PESTAÑA 1: 01 REGISTRAR PC + CONTROL ESTATUS + 02 PERIFÉRICOS */}
-          {!loading && activeTab === 'equipos' ? (
+          {/* PESTAÑA 1: COMPUTADORAS (01 ALTA + CONTROL Y EDICIÓN) */}
+          {!loading && activeTab === 'pcs' ? (
             <>
               <View style={styles.card}>
                 <Text style={styles.sectionEyebrow}>01 / REGISTRAR COMPUTADORA</Text>
@@ -607,10 +805,9 @@ const AdminScreen = ({ navigation }) => {
                 </TouchableOpacity>
               </View>
 
-              {/* CONTROL DE MANTENIMIENTO / DISPONIBILIDAD */}
               <View style={styles.card}>
                 <Text style={styles.sectionEyebrow}>
-                  CONTROL DE ESTATUS ({filteredComputers.length}
+                  CONTROL Y EDICIÓN DE COMPUTADORAS ({filteredComputers.length}
                   {pcQuery.trim() || pcStatusFilter !== 'TODAS'
                     ? ` de ${computers.length}`
                     : ''}
@@ -693,6 +890,7 @@ const AdminScreen = ({ navigation }) => {
                             </Text>
                             <Text style={styles.listSecondary}>
                               {pc.laboratorio || 'Laboratorio UTR'}
+                              {pc.sistemaOperativo ? ` · ${pc.sistemaOperativo}` : ''}
                             </Text>
                           </View>
                           <View style={[styles.statusPill, badgeStyle]}>
@@ -706,167 +904,192 @@ const AdminScreen = ({ navigation }) => {
                           <Text style={styles.listMeta}>{pc.especificaciones}</Text>
                         ) : null}
 
-                        {isMantto || isDisp ? (
+                        <View style={styles.cardActionsRow}>
                           <TouchableOpacity
-                            style={[
-                              isMantto ? styles.greenBtn : styles.outlineAmberBtn,
-                              isBusy && styles.btnDisabled,
-                            ]}
-                            onPress={() => handleToggleComputerStatus(pc)}
-                            disabled={isBusy}
+                            style={styles.editBtn}
+                            onPress={() => openEditComputer(pc)}
                           >
-                            {isBusy ? (
-                              <ActivityIndicator
-                                size="small"
-                                color={isMantto ? '#FFFFFF' : '#B45309'}
-                              />
-                            ) : (
-                              <Text
-                                style={
-                                  isMantto
-                                    ? styles.greenBtnText
-                                    : styles.outlineAmberBtnText
-                                }
-                              >
-                                {isMantto
-                                  ? 'Pasar a DISPONIBLE'
-                                  : 'Enviar a MANTENIMIENTO'}
-                              </Text>
-                            )}
+                            <Ionicons name="create-outline" size={14} color="#334155" />
+                            <Text style={styles.editBtnText}>Editar</Text>
                           </TouchableOpacity>
-                        ) : (
-                          <Text style={styles.closedBadge}>
-                            Ocupada actualmente · Libera desde la pestaña Monitor
-                          </Text>
-                        )}
+
+                          {isMantto || isDisp ? (
+                            <TouchableOpacity
+                              style={[
+                                styles.flex,
+                                isMantto ? styles.greenBtnInline : styles.outlineAmberBtnInline,
+                                isBusy && styles.btnDisabled,
+                              ]}
+                              onPress={() => handleToggleComputerStatus(pc)}
+                              disabled={isBusy}
+                            >
+                              {isBusy ? (
+                                <ActivityIndicator
+                                  size="small"
+                                  color={isMantto ? '#FFFFFF' : '#B45309'}
+                                />
+                              ) : (
+                                <Text
+                                  style={
+                                    isMantto
+                                      ? styles.greenBtnText
+                                      : styles.outlineAmberBtnText
+                                  }
+                                >
+                                  {isMantto
+                                    ? 'Pasar a DISPONIBLE'
+                                    : 'A MANTENIMIENTO'}
+                                </Text>
+                              )}
+                            </TouchableOpacity>
+                          ) : (
+                            <View style={styles.occupiedHintBox}>
+                              <Text style={styles.closedBadgeInline}>
+                                Ocupada · Libera en Monitor
+                              </Text>
+                            </View>
+                          )}
+                        </View>
                       </View>
                     );
                   })
                 )}
               </View>
-
-              <View style={styles.card}>
-                <Text style={styles.sectionEyebrow}>02 / REGISTRAR EQUIPO PERIFÉRICO</Text>
-
-                <Text style={styles.label}>Tipo de equipo *</Text>
-                <TouchableOpacity
-                  style={styles.dropdown}
-                  onPress={() =>
-                    setPickerConfig({
-                      title: 'Tipo de equipo',
-                      options: PERIPHERAL_TYPES,
-                      selected: periphForm.tipo,
-                      onSelect: (val) => setPeriphForm((prev) => ({ ...prev, tipo: val })),
-                    })
-                  }
-                >
-                  <Text style={styles.dropdownText}>{periphForm.tipo}</Text>
-                  <Ionicons name="chevron-down" size={18} color="#64748B" />
-                </TouchableOpacity>
-
-                <Text style={styles.label}>Número de serie *</Text>
-                <TextInput
-                  style={styles.input}
-                  placeholder="Ej. EP-X49-00281"
-                  placeholderTextColor="#94A3B8"
-                  value={periphForm.numeroSerie}
-                  onChangeText={(text) =>
-                    setPeriphForm((prev) => ({ ...prev, numeroSerie: text }))
-                  }
-                  autoCapitalize="characters"
-                />
-
-                <Text style={styles.label}>Laboratorio *</Text>
-                <TouchableOpacity
-                  style={styles.dropdown}
-                  onPress={() =>
-                    setPickerConfig({
-                      title: 'Selecciona laboratorio',
-                      options: LAB_OPTIONS,
-                      selected: periphForm.laboratorio,
-                      onSelect: (val) =>
-                        setPeriphForm((prev) => ({ ...prev, laboratorio: val })),
-                    })
-                  }
-                >
-                  <Text style={styles.dropdownText}>{periphForm.laboratorio}</Text>
-                  <Ionicons name="chevron-down" size={18} color="#64748B" />
-                </TouchableOpacity>
-
-                <Text style={styles.label}>Marca y modelo *</Text>
-                <TextInput
-                  style={styles.input}
-                  placeholder="Ej. Epson PowerLite X49"
-                  placeholderTextColor="#94A3B8"
-                  value={periphForm.marcaModelo}
-                  onChangeText={(text) =>
-                    setPeriphForm((prev) => ({ ...prev, marcaModelo: text }))
-                  }
-                />
-
-                <TouchableOpacity
-                  style={[styles.primaryBtn, savingPeriph && styles.btnDisabled]}
-                  onPress={handleCreatePeripheral}
-                  disabled={savingPeriph}
-                >
-                  {savingPeriph ? (
-                    <ActivityIndicator color="#FFFFFF" />
-                  ) : (
-                    <Text style={styles.primaryBtnText}>+ Registrar periférico</Text>
-                  )}
-                </TouchableOpacity>
-
-                {/* Listado con buscador de periféricos registrados */}
-                <Text style={[styles.sectionEyebrow, { marginTop: 20, marginBottom: 10 }]}>
-                  PERIFÉRICOS REGISTRADOS ({filteredPeripherals.length}
-                  {periphQuery.trim() ? ` de ${peripherals.length}` : ''})
-                </Text>
-
-                <View style={styles.searchBox}>
-                  <Ionicons name="search-outline" size={16} color="#64748B" />
-                  <TextInput
-                    style={styles.searchInput}
-                    placeholder="Buscar tipo, serie, marca o laboratorio..."
-                    placeholderTextColor="#94A3B8"
-                    value={periphQuery}
-                    onChangeText={setPeriphQuery}
-                  />
-                  {periphQuery.length > 0 ? (
-                    <TouchableOpacity onPress={() => setPeriphQuery('')}>
-                      <Ionicons name="close-circle" size={17} color="#94A3B8" />
-                    </TouchableOpacity>
-                  ) : null}
-                </View>
-
-                {filteredPeripherals.length === 0 ? (
-                  <Text style={styles.emptyText}>
-                    {periphQuery.trim()
-                      ? `No hay periféricos que coincidan con "${periphQuery}".`
-                      : 'No hay periféricos registrados.'}
-                  </Text>
-                ) : (
-                  filteredPeripherals.map((item, idx) => (
-                    <View key={String(item.id || item._id || idx)} style={styles.listCard}>
-                      <View style={styles.listCardHeader}>
-                        <Text style={[styles.listPrimary, styles.flex]}>
-                          {item.tipo || item.nombre || 'Periférico'}
-                          {item.marcaModelo || item.modelo
-                            ? ` · ${item.marcaModelo || item.modelo}`
-                            : ''}
-                        </Text>
-                        <Text style={styles.scheduleText}>{item.laboratorio || '---'}</Text>
-                      </View>
-                      <Text style={styles.listSecondary}>
-                        Serie: {item.numeroSerie || item.serie || '---'}
-                      </Text>
-                    </View>
-                  ))
-                )}
-              </View>
             </>
           ) : null}
 
-          {/* PESTAÑA 2: 03 MONITOR DE ASIGNACIONES */}
+          {/* PESTAÑA 2: PERIFÉRICOS (02 ALTA + BUSCADOR + EDICIÓN) */}
+          {!loading && activeTab === 'perifericos' ? (
+            <View style={styles.card}>
+              <Text style={styles.sectionEyebrow}>02 / REGISTRAR EQUIPO PERIFÉRICO</Text>
+
+              <Text style={styles.label}>Tipo de equipo *</Text>
+              <TouchableOpacity
+                style={styles.dropdown}
+                onPress={() =>
+                  setPickerConfig({
+                    title: 'Tipo de equipo',
+                    options: PERIPHERAL_TYPES,
+                    selected: periphForm.tipo,
+                    onSelect: (val) => setPeriphForm((prev) => ({ ...prev, tipo: val })),
+                  })
+                }
+              >
+                <Text style={styles.dropdownText}>{periphForm.tipo}</Text>
+                <Ionicons name="chevron-down" size={18} color="#64748B" />
+              </TouchableOpacity>
+
+              <Text style={styles.label}>Número de serie *</Text>
+              <TextInput
+                style={styles.input}
+                placeholder="Ej. EP-X49-00281"
+                placeholderTextColor="#94A3B8"
+                value={periphForm.numeroSerie}
+                onChangeText={(text) =>
+                  setPeriphForm((prev) => ({ ...prev, numeroSerie: text }))
+                }
+                autoCapitalize="characters"
+              />
+
+              <Text style={styles.label}>Laboratorio *</Text>
+              <TouchableOpacity
+                style={styles.dropdown}
+                onPress={() =>
+                  setPickerConfig({
+                    title: 'Selecciona laboratorio',
+                    options: LAB_OPTIONS,
+                    selected: periphForm.laboratorio,
+                    onSelect: (val) =>
+                      setPeriphForm((prev) => ({ ...prev, laboratorio: val })),
+                  })
+                }
+              >
+                <Text style={styles.dropdownText}>{periphForm.laboratorio}</Text>
+                <Ionicons name="chevron-down" size={18} color="#64748B" />
+              </TouchableOpacity>
+
+              <Text style={styles.label}>Marca y modelo *</Text>
+              <TextInput
+                style={styles.input}
+                placeholder="Ej. Epson PowerLite X49"
+                placeholderTextColor="#94A3B8"
+                value={periphForm.marcaModelo}
+                onChangeText={(text) =>
+                  setPeriphForm((prev) => ({ ...prev, marcaModelo: text }))
+                }
+              />
+
+              <TouchableOpacity
+                style={[styles.primaryBtn, savingPeriph && styles.btnDisabled]}
+                onPress={handleCreatePeripheral}
+                disabled={savingPeriph}
+              >
+                {savingPeriph ? (
+                  <ActivityIndicator color="#FFFFFF" />
+                ) : (
+                  <Text style={styles.primaryBtnText}>+ Registrar periférico</Text>
+                )}
+              </TouchableOpacity>
+
+              <Text style={[styles.sectionEyebrow, { marginTop: 20, marginBottom: 10 }]}>
+                PERIFÉRICOS REGISTRADOS ({filteredPeripherals.length}
+                {periphQuery.trim() ? ` de ${peripherals.length}` : ''})
+              </Text>
+
+              <View style={styles.searchBox}>
+                <Ionicons name="search-outline" size={16} color="#64748B" />
+                <TextInput
+                  style={styles.searchInput}
+                  placeholder="Buscar tipo, serie, marca o laboratorio..."
+                  placeholderTextColor="#94A3B8"
+                  value={periphQuery}
+                  onChangeText={setPeriphQuery}
+                />
+                {periphQuery.length > 0 ? (
+                  <TouchableOpacity onPress={() => setPeriphQuery('')}>
+                    <Ionicons name="close-circle" size={17} color="#94A3B8" />
+                  </TouchableOpacity>
+                ) : null}
+              </View>
+
+              {filteredPeripherals.length === 0 ? (
+                <Text style={styles.emptyText}>
+                  {periphQuery.trim()
+                    ? `No hay periféricos que coincidan con "${periphQuery}".`
+                    : 'No hay periféricos registrados.'}
+                </Text>
+              ) : (
+                filteredPeripherals.map((item, idx) => (
+                  <View key={String(item.id || item._id || idx)} style={styles.listCard}>
+                    <View style={styles.listCardHeader}>
+                      <Text style={[styles.listPrimary, styles.flex]}>
+                        {item.tipo || item.nombre || 'Periférico'}
+                        {item.marcaModelo || item.modelo
+                          ? ` · ${item.marcaModelo || item.modelo}`
+                          : ''}
+                      </Text>
+                      <Text style={styles.scheduleText}>{item.laboratorio || '---'}</Text>
+                    </View>
+                    <Text style={styles.listSecondary}>
+                      Serie: {item.numeroSerie || item.serie || '---'}
+                    </Text>
+
+                    <View style={styles.cardActionsRow}>
+                      <TouchableOpacity
+                        style={styles.editBtn}
+                        onPress={() => openEditPeripheral(item)}
+                      >
+                        <Ionicons name="create-outline" size={14} color="#334155" />
+                        <Text style={styles.editBtnText}>Editar periférico</Text>
+                      </TouchableOpacity>
+                    </View>
+                  </View>
+                ))
+              )}
+            </View>
+          ) : null}
+
+          {/* PESTAÑA 3: 03 MONITOR DE ASIGNACIONES */}
           {!loading && activeTab === 'monitor' ? (
             <View style={styles.card}>
               <Text style={styles.sectionEyebrow}>03 / MONITOR DE ASIGNACIONES</Text>
@@ -972,7 +1195,7 @@ const AdminScreen = ({ navigation }) => {
             </View>
           ) : null}
 
-          {/* PESTAÑA 3: USUARIOS DEL LABORATORIO Y ROLES */}
+          {/* PESTAÑA 4: USUARIOS DEL LABORATORIO, ROLES Y ALTA/BAJA */}
           {!loading && activeTab === 'usuarios' ? (
             <View style={styles.card}>
               <Text style={styles.sectionEyebrow}>USUARIOS DEL LABORATORIO</Text>
@@ -1032,6 +1255,8 @@ const AdminScreen = ({ navigation }) => {
                   const displayedRol = pendingRoles[uid] || originalRol;
                   const isActive = u.activo !== false && u.estatus !== 'Inactivo';
                   const hasChanged = Boolean(pendingRoles[uid]);
+                  const isSelf = isCurrentUser(u);
+                  const isStatusBusy = togglingUserId === uid;
 
                   return (
                     <View
@@ -1040,7 +1265,10 @@ const AdminScreen = ({ navigation }) => {
                     >
                       <View style={styles.listCardHeader}>
                         <View style={styles.flex}>
-                          <Text style={styles.listPrimary}>{u.nombre || 'Sin nombre'}</Text>
+                          <Text style={styles.listPrimary}>
+                            {u.nombre || 'Sin nombre'}
+                            {isSelf ? ' (Tú)' : ''}
+                          </Text>
                           <Text style={styles.listSecondary}>{u.email}</Text>
                         </View>
                         <View
@@ -1079,8 +1307,10 @@ const AdminScreen = ({ navigation }) => {
                                     (r === 'ADMIN'
                                       ? styles.roleBtnAdmin
                                       : styles.roleBtnUser),
+                                  isSelf && styles.btnDisabled,
                                 ]}
                                 onPress={() => handleRoleSelect(uid, originalRol, r)}
+                                disabled={isSelf}
                               >
                                 <Text
                                   style={[
@@ -1098,6 +1328,35 @@ const AdminScreen = ({ navigation }) => {
                           })}
                         </View>
                       </View>
+
+                      {!isSelf ? (
+                        <TouchableOpacity
+                          style={[
+                            styles.userStatusBtn,
+                            isActive ? styles.userDeactivateBtn : styles.userReactivateBtn,
+                            isStatusBusy && styles.btnDisabled,
+                          ]}
+                          onPress={() => handleToggleUserStatus(u)}
+                          disabled={isStatusBusy}
+                        >
+                          {isStatusBusy ? (
+                            <ActivityIndicator
+                              size="small"
+                              color={isActive ? '#B91C1C' : '#047857'}
+                            />
+                          ) : (
+                            <Text
+                              style={
+                                isActive
+                                  ? styles.userDeactivateText
+                                  : styles.userReactivateText
+                              }
+                            >
+                              {isActive ? 'Dar de baja cuenta' : 'Reactivar cuenta'}
+                            </Text>
+                          )}
+                        </TouchableOpacity>
+                      ) : null}
                     </View>
                   );
                 })
@@ -1127,7 +1386,7 @@ const AdminScreen = ({ navigation }) => {
         </ScrollView>
       </KeyboardAvoidingView>
 
-      {/* Modal reutilizable para selectores (Lab, SO, Tipo) */}
+      {/* Modal reutilizable para selectores en formularios de registro */}
       <Modal
         visible={Boolean(pickerConfig)}
         transparent
@@ -1165,6 +1424,253 @@ const AdminScreen = ({ navigation }) => {
             ))}
           </View>
         </View>
+      </Modal>
+
+      {/* Modal Editar Computadora */}
+      <Modal
+        visible={Boolean(editPcTarget)}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setEditPcTarget(null)}
+      >
+        <KeyboardAvoidingView style={styles.modalOverlay} behavior="padding">
+          <Pressable
+            style={StyleSheet.absoluteFill}
+            onPress={() => setEditPcTarget(null)}
+          />
+          <View style={[styles.modalCard, styles.modalCardTall]}>
+            <ScrollView keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
+              <Text style={styles.modalTitle}>Editar computadora</Text>
+
+              <Text style={styles.label}>Número de inventario *</Text>
+              <TextInput
+                style={styles.input}
+                placeholder="Ej. CMP-1013"
+                placeholderTextColor="#94A3B8"
+                value={editPcForm.numeroInventario}
+                onChangeText={(text) =>
+                  setEditPcForm((prev) => ({ ...prev, numeroInventario: text }))
+                }
+                autoCapitalize="characters"
+              />
+
+              <Text style={styles.label}>Laboratorio *</Text>
+              <View style={styles.filterChipsRow}>
+                {withCurrentOption(LAB_OPTIONS, editPcForm.laboratorio).map((lab) => (
+                  <TouchableOpacity
+                    key={lab}
+                    style={[
+                      styles.miniChip,
+                      editPcForm.laboratorio === lab && styles.miniChipActive,
+                    ]}
+                    onPress={() =>
+                      setEditPcForm((prev) => ({ ...prev, laboratorio: lab }))
+                    }
+                  >
+                    <Text
+                      style={[
+                        styles.miniChipText,
+                        editPcForm.laboratorio === lab && styles.miniChipTextActive,
+                      ]}
+                    >
+                      {lab}
+                    </Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
+
+              <Text style={styles.label}>Especificaciones técnicas *</Text>
+              <TextInput
+                style={styles.input}
+                placeholder="Intel Core i5 · 16 GB RAM · SSD 512 GB"
+                placeholderTextColor="#94A3B8"
+                value={editPcForm.especificaciones}
+                onChangeText={(text) =>
+                  setEditPcForm((prev) => ({ ...prev, especificaciones: text }))
+                }
+              />
+
+              <Text style={styles.label}>Sistema operativo</Text>
+              <View style={styles.filterChipsRow}>
+                {withCurrentOption(OS_OPTIONS, editPcForm.sistemaOperativo).map((os) => (
+                  <TouchableOpacity
+                    key={os}
+                    style={[
+                      styles.miniChip,
+                      editPcForm.sistemaOperativo === os && styles.miniChipActive,
+                    ]}
+                    onPress={() =>
+                      setEditPcForm((prev) => ({ ...prev, sistemaOperativo: os }))
+                    }
+                  >
+                    <Text
+                      style={[
+                        styles.miniChipText,
+                        editPcForm.sistemaOperativo === os && styles.miniChipTextActive,
+                      ]}
+                    >
+                      {os}
+                    </Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
+
+              <Text style={styles.label}>Periféricos incluidos</Text>
+              <View style={styles.checkboxGroup}>
+                {INCLUDED_PERIPHERALS.map((item) => {
+                  const checked = editPcForm.perifericosIncluidos.includes(item);
+                  return (
+                    <TouchableOpacity
+                      key={item}
+                      style={styles.checkboxItem}
+                      onPress={() => toggleEditIncludedPeripheral(item)}
+                    >
+                      <View style={[styles.checkboxBox, checked && styles.checkboxChecked]}>
+                        {checked ? (
+                          <Ionicons name="checkmark" size={13} color="#FFFFFF" />
+                        ) : null}
+                      </View>
+                      <Text style={styles.checkboxLabel}>{item}</Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </View>
+
+              <View style={styles.modalActions}>
+                <TouchableOpacity
+                  style={styles.cancelBtn}
+                  onPress={() => setEditPcTarget(null)}
+                >
+                  <Text style={styles.cancelBtnText}>Cancelar</Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={[styles.confirmForceBtn, savingEditPc && styles.btnDisabled]}
+                  onPress={handleSaveEditComputer}
+                  disabled={savingEditPc}
+                >
+                  {savingEditPc ? (
+                    <ActivityIndicator color="#FFFFFF" size="small" />
+                  ) : (
+                    <Text style={styles.confirmForceText}>Guardar cambios</Text>
+                  )}
+                </TouchableOpacity>
+              </View>
+            </ScrollView>
+          </View>
+        </KeyboardAvoidingView>
+      </Modal>
+
+      {/* Modal Editar Periférico */}
+      <Modal
+        visible={Boolean(editPeriphTarget)}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setEditPeriphTarget(null)}
+      >
+        <KeyboardAvoidingView style={styles.modalOverlay} behavior="padding">
+          <Pressable
+            style={StyleSheet.absoluteFill}
+            onPress={() => setEditPeriphTarget(null)}
+          />
+          <View style={[styles.modalCard, styles.modalCardTall]}>
+            <ScrollView keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
+              <Text style={styles.modalTitle}>Editar equipo periférico</Text>
+
+              <Text style={styles.label}>Tipo de equipo *</Text>
+              <View style={styles.filterChipsRow}>
+                {withCurrentOption(PERIPHERAL_TYPES, editPeriphForm.tipo).map((tipo) => (
+                  <TouchableOpacity
+                    key={tipo}
+                    style={[
+                      styles.miniChip,
+                      editPeriphForm.tipo === tipo && styles.miniChipActive,
+                    ]}
+                    onPress={() =>
+                      setEditPeriphForm((prev) => ({ ...prev, tipo }))
+                    }
+                  >
+                    <Text
+                      style={[
+                        styles.miniChipText,
+                        editPeriphForm.tipo === tipo && styles.miniChipTextActive,
+                      ]}
+                    >
+                      {tipo}
+                    </Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
+
+              <Text style={styles.label}>Número de serie *</Text>
+              <TextInput
+                style={styles.input}
+                placeholder="Ej. EP-X49-00281"
+                placeholderTextColor="#94A3B8"
+                value={editPeriphForm.numeroSerie}
+                onChangeText={(text) =>
+                  setEditPeriphForm((prev) => ({ ...prev, numeroSerie: text }))
+                }
+                autoCapitalize="characters"
+              />
+
+              <Text style={styles.label}>Laboratorio *</Text>
+              <View style={styles.filterChipsRow}>
+                {withCurrentOption(LAB_OPTIONS, editPeriphForm.laboratorio).map((lab) => (
+                  <TouchableOpacity
+                    key={lab}
+                    style={[
+                      styles.miniChip,
+                      editPeriphForm.laboratorio === lab && styles.miniChipActive,
+                    ]}
+                    onPress={() =>
+                      setEditPeriphForm((prev) => ({ ...prev, laboratorio: lab }))
+                    }
+                  >
+                    <Text
+                      style={[
+                        styles.miniChipText,
+                        editPeriphForm.laboratorio === lab && styles.miniChipTextActive,
+                      ]}
+                    >
+                      {lab}
+                    </Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
+
+              <Text style={styles.label}>Marca y modelo *</Text>
+              <TextInput
+                style={styles.input}
+                placeholder="Ej. Epson PowerLite X49"
+                placeholderTextColor="#94A3B8"
+                value={editPeriphForm.marcaModelo}
+                onChangeText={(text) =>
+                  setEditPeriphForm((prev) => ({ ...prev, marcaModelo: text }))
+                }
+              />
+
+              <View style={styles.modalActions}>
+                <TouchableOpacity
+                  style={styles.cancelBtn}
+                  onPress={() => setEditPeriphTarget(null)}
+                >
+                  <Text style={styles.cancelBtnText}>Cancelar</Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={[styles.confirmForceBtn, savingEditPeriph && styles.btnDisabled]}
+                  onPress={handleSaveEditPeripheral}
+                  disabled={savingEditPeriph}
+                >
+                  {savingEditPeriph ? (
+                    <ActivityIndicator color="#FFFFFF" size="small" />
+                  ) : (
+                    <Text style={styles.confirmForceText}>Guardar cambios</Text>
+                  )}
+                </TouchableOpacity>
+              </View>
+            </ScrollView>
+          </View>
+        </KeyboardAvoidingView>
       </Modal>
 
       {/* Modal de confirmación de liberación forzada */}
@@ -1274,6 +1780,7 @@ const styles = StyleSheet.create({
   segmentBtn: {
     flex: 1,
     paddingVertical: 9,
+    paddingHorizontal: 2,
     borderRadius: 9,
     alignItems: 'center',
   },
@@ -1281,7 +1788,7 @@ const styles = StyleSheet.create({
     backgroundColor: '#FFFFFF',
     elevation: 1,
   },
-  segmentText: { fontSize: 12, fontWeight: '700', color: '#64748B' },
+  segmentText: { fontSize: 11, fontWeight: '700', color: '#64748B' },
   segmentTextActive: { color: '#E10600' },
   loadingBox: { paddingVertical: 40, alignItems: 'center' },
   loadingText: { marginTop: 10, fontSize: 13, color: '#64748B' },
@@ -1397,16 +1904,33 @@ const styles = StyleSheet.create({
   scheduleText: { fontSize: 12, fontWeight: '700', color: '#0F766E' },
   listMeta: { fontSize: 12, color: '#334155', marginBottom: 3 },
   bold: { fontWeight: '700', color: '#1E293B' },
-  greenBtn: {
-    marginTop: 8,
+  cardActionsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginTop: 10,
+  },
+  editBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 5,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
     borderRadius: 8,
-    paddingVertical: 9,
+    borderWidth: 1,
+    borderColor: '#CBD5E1',
+    backgroundColor: '#FFFFFF',
+  },
+  editBtnText: { fontSize: 12, fontWeight: '700', color: '#334155' },
+  greenBtnInline: {
+    borderRadius: 8,
+    paddingVertical: 8,
     alignItems: 'center',
     backgroundColor: '#047857',
   },
   greenBtnText: { color: '#FFFFFF', fontSize: 12, fontWeight: '700' },
-  outlineAmberBtn: {
-    marginTop: 8,
+  outlineAmberBtnInline: {
     borderWidth: 1,
     borderColor: '#D97706',
     borderRadius: 8,
@@ -1415,6 +1939,8 @@ const styles = StyleSheet.create({
     backgroundColor: '#FFFFFF',
   },
   outlineAmberBtnText: { color: '#B45309', fontSize: 12, fontWeight: '700' },
+  occupiedHintBox: { flex: 1, justifyContent: 'center' },
+  closedBadgeInline: { fontSize: 11, fontWeight: '700', color: '#64748B' },
   outlineRedBtn: {
     marginTop: 8,
     borderWidth: 1,
@@ -1476,14 +2002,27 @@ const styles = StyleSheet.create({
   roleBtnText: { fontSize: 11, fontWeight: '700', color: '#64748B' },
   roleBtnUserText: { color: '#0F766E' },
   roleBtnAdminText: { color: '#E10600' },
+  userStatusBtn: {
+    marginTop: 10,
+    borderRadius: 8,
+    paddingVertical: 8,
+    alignItems: 'center',
+    borderWidth: 1,
+    backgroundColor: '#FFFFFF',
+  },
+  userDeactivateBtn: { borderColor: '#FCA5A5', backgroundColor: '#FEF2F2' },
+  userReactivateBtn: { borderColor: '#86EFAC', backgroundColor: '#F0FDF4' },
+  userDeactivateText: { fontSize: 12, fontWeight: '700', color: '#B91C1C' },
+  userReactivateText: { fontSize: 12, fontWeight: '700', color: '#047857' },
   modalOverlay: {
     flex: 1,
     backgroundColor: 'rgba(15, 23, 42, 0.45)',
     justifyContent: 'center',
-    padding: 24,
+    padding: 20,
   },
   modalCard: { backgroundColor: '#FFFFFF', borderRadius: 14, padding: 18, zIndex: 2 },
-  modalTitle: { fontSize: 16, fontWeight: '800', color: '#1E293B', marginBottom: 8 },
+  modalCardTall: { maxHeight: '85%' },
+  modalTitle: { fontSize: 16, fontWeight: '800', color: '#1E293B', marginBottom: 12 },
   modalSub: { fontSize: 13, color: '#475569', lineHeight: 19, marginBottom: 14 },
   modalOption: {
     paddingVertical: 12,
@@ -1491,7 +2030,7 @@ const styles = StyleSheet.create({
     borderBottomColor: '#F1F5F9',
   },
   modalOptionText: { fontSize: 14, color: '#334155' },
-  modalActions: { flexDirection: 'row', gap: 10, marginTop: 6 },
+  modalActions: { flexDirection: 'row', gap: 10, marginTop: 8 },
   cancelBtn: {
     flex: 1,
     paddingVertical: 12,
